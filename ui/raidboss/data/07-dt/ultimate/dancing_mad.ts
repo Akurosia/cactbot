@@ -8,7 +8,6 @@ import { LocaleText, OutputStrings, TriggerSet } from '../../../../../types/trig
 
 // TODO: P2 Old AAAABBBB plan was found at https://raidplan.io/plan/kj2d734d36es2ugs, would like to find replacement
 // TODO: P3 Better Blackhole no-config support via debuff tracking?
-// TODO: Earlier phase tracking for P5 (counting the jumps to middle?)
 // TODO: P5 Forsaken tell if a hole was placed in the path?
 
 type Phase = 'p1' | 'p2' | 'p3' | 'p4' | 'p5';
@@ -9353,6 +9352,13 @@ const triggerSet: TriggerSet<Data> = {
       response: Responses.moveAway('alert'),
     },
     {
+      id: 'DMU P5 Ultima Upsurge',
+      type: 'StartsUsing',
+      netRegex: { id: 'C24A', source: 'Kefka', capture: false },
+      condition: (data) => data.phase === 'p5',
+      response: Responses.bigAoe(),
+    },
+    {
       id: 'DMU P5 Ultima Repeater',
       // 3.7s castTime, followed by 1.1s until first Hit
       // Hits are 0.7s apart
@@ -9404,13 +9410,16 @@ const triggerSet: TriggerSet<Data> = {
         // Time from last BB41 Ultima Repeater/BB56 Chaotic Holy to C652 Fell Forces
         const repeaterCount = data.repeaterCount;
         const orchestraCount = data.orchestraCount;
-        return orchestraCount === 0
-          ? 8.3
-          : orchestraCount === 1 && repeaterCount === 4
-          ? 7.1
-          : orchestraCount === 2 && repeaterCount === 8
-          ? 5.2
-          : 10.2;
+        if (orchestraCount === 0) {
+          return 8.3;
+        }
+        if (orchestraCount === 1 && repeaterCount === 4) {
+          return 7.1;
+        }
+        if (orchestraCount === 1 && repeaterCount === 4) {
+          return 5.2;
+        }
+        return 10.2;
       },
       suppressSeconds: 1,
       alertText: (data, _matches, output) => {
@@ -9432,7 +9441,8 @@ const triggerSet: TriggerSet<Data> = {
     },
     {
       id: 'DMU P5 Flood Start (Early)',
-      // Data for rotation not yet known, but we can quickly call starting direction
+      // Data for rotation not yet known, but we can quickly call a starting location
+      // Calls the intercard, next trigger calls nearest cardinal to go to based on rotation
       type: 'StartsUsing',
       netRegex: { id: 'C183', capture: true },
       delaySeconds: 0.1, // Delay for late set position updates
@@ -9456,7 +9466,7 @@ const triggerSet: TriggerSet<Data> = {
     },
     {
       id: 'DMU P5 Flood',
-      // Source and data on this can be inaccurate
+      // Source and data on this can be inaccurate for StartsUsing and StartsUsingExtra
       // Invisible actors spawn at the center of the line and their heading
       // is the direction that the flood is
       // There are two at a time, one on outter and one inner
@@ -9466,13 +9476,13 @@ const triggerSet: TriggerSet<Data> = {
       // (110.61, 110.61) SE Outer, (96.46, 96.46) NW inner, Facing SW (-0.785)
       // (89.39, 110.61) SW Outer, (103.54, 96.46) NE Inner, Facing SE (0.785)
       // Clockwise Example 2:
-      // (110.61, 89.39) NE Outer, (96.46, 103.54) SE Inner, Facing SE (0.785)
+      // (110.61, 89.39) NE Outer, (96.46, 103.54) SW Inner, Facing SE (0.785)
       // (110.61, 110.61) SE Outer, (96.46, 96.46) NW inner, Facing SW (-0.785)
       // (89.39, 110.61) SW Outer, (103.54, 96.46) NE Inner, Facing SE (0.785)
-      // (89.39, 110.61) SW Outer, (103.54, 96.46) NE Inner, Facing SE (0.785)
+      // (89.39, 89.39) NW Outer, (103.54, 103.54) SE Inner, Facing SW (-0.785)
       // Counterclockwise Example:
-      // (110.61, 89.39) NE Outer, (96.46, 103.54) SE Inner, Facing SE (0.785)
-      // (89.39, 89.39) NW Outer, (103.39, 101.78) SE Inner, Facing SW (-0.785)
+      // (110.61, 89.39) NE Outer, (96.46, 103.54) SW Inner, Facing SE (0.785)
+      // (89.39, 89.39) NW Outer, (103.54, 103.54) SE Inner, Facing SW (-0.785)
       // (89.39, 110.61) SW Outer, (103.54, 96.46) NE Inner, Facing SE (0.785)
       // (110.61, 110.61) SE Outer, (96.46, 96.46) NW inner, Facing SW (-0.785)
       // Counterclockwise Example 2:
@@ -9514,10 +9524,12 @@ const triggerSet: TriggerSet<Data> = {
 
         // Calculate Determinant to determine if second flood is clockwise or counterclock
         data.floodRotation = ax * by - ay * bx;
-
-        const startDirNum = Directions.xyTo4DirIntercardNum(x1, y1, centerX, centerY);
-        const startDir = Directions.outputFromIntercardNum(startDirNum);
         const isClockwise = data.floodRotation > 0;
+
+        // Update to more accurate start position nearest second Flood
+        const startDirNum = Directions.xyTo8DirNum(x1, y1, centerX, centerY);
+        const startCardDirNum = isClockwise ? (startDirNum + 1) % 8 : (startDirNum + 7) % 8;
+        const startDir = Directions.outputFromCardinalNum(startCardDirNum / 2);
 
         return output.mechPlusMech!({
           mech1: output.stack!(),
@@ -9528,7 +9540,7 @@ const triggerSet: TriggerSet<Data> = {
         });
       },
       outputStrings: {
-        ...Directions.outputStringsIntercardDir,
+        ...Directions.outputStringsCardinalDir,
         leftClockwise: {
           en: 'Left (CW)',
           de: 'Links (im Uhrzeigersinn)',
@@ -9670,8 +9682,8 @@ const triggerSet: TriggerSet<Data> = {
       id: 'DMU P5 Suprise Flare/Holy',
       // 14E6 Suprise Flare
       // 14E7 Surpise Holy
-      // MT will get 1x Suprise Flare, OT will get 1x Suprise Holy
-      // This should only go on tanks and is applied by BB52 Flare
+      // Primary threat will get 1x Suprise Flare, Secondary threat will get 1x Suprise Holy
+      // These are applied by BB52 Flare
       // Next BB53 Chaotic Flare sharedTankbuster occurs on the Surprise Flare target
       type: 'GainsEffect',
       netRegex: { effectId: ['14E6', '14E7'], capture: true },
@@ -10256,13 +10268,6 @@ const triggerSet: TriggerSet<Data> = {
         ...forsakenP5OutputStrings,
         bigAoe: Outputs.bigAoe,
       },
-    },
-    {
-      id: 'DMU P5 Ultima Upsurge',
-      type: 'StartsUsing',
-      netRegex: { id: 'C24A', source: 'Kefka', capture: false },
-      condition: (data) => data.phase === 'p5',
-      response: Responses.bigAoe(),
     },
   ],
   timelineReplace: [
